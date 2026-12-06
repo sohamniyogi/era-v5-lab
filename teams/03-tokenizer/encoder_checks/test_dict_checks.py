@@ -227,6 +227,20 @@ def test_encoder_v2_seam_speaks_the_serve_protocol(tmp_path, base, rows, check):
     enc.p.stdin.close()
 
 
+def test_read_reply_on_a_byte_string_in_the_section_4_layout():
+    """TSAI's review: magic u32 0x53544b31, n_docs u32, per document n_tokens u32, n_bytes_nfc u64, n_bytes_raw u64,
+    then all ids as u32 (with `check`: magic 0x53544b32 and a round-trip u32 after each document's counts)."""
+    docs = [([5, 1_131_072, 130_822], 12, 13), ([], 0, 0), ([1_287_966, 130_822], 4, 4)]
+    raw = struct.pack("<II", 0x53544B31, 3) + b"".join(struct.pack("<IQQ", len(i), n, r) for i, n, r in docs)
+    raw += struct.pack("<5I", 5, 1_131_072, 130_822, 1_287_966, 130_822)
+    stream = io.BytesIO(raw + b"next batch")
+    assert dc.read_reply(stream, 3) == [(i, n, r, None) for i, n, r in docs]
+    assert stream.read() == b"next batch"                                              # reads exactly one batch
+    raw = struct.pack("<II", 0x53544B32, 3) + b"".join(struct.pack("<IQQI", len(i), n, r, 1) for i, n, r in docs)
+    raw += struct.pack("<5I", 5, 1_131_072, 130_822, 1_287_966, 130_822)
+    assert dc.read_reply(io.BytesIO(raw), 3) == [(i, n, r, 1) for i, n, r in docs]
+
+
 def test_a_reply_with_the_wrong_magic_or_count_or_cut_short_is_refused():
     with pytest.raises(SystemExit, match="magic"):
         dc.read_reply(io.BytesIO(struct.pack("<II", 0x12345678, 1)), 1)
